@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>台股儀表板</title><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f8"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e141c">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="台股">
+<link rel="stylesheet" href="app.css?v=e89ba0b35d"></head><body>
+<main id="lock" class="gate" hidden><h1>台股儀表板</h1><p>輸入密碼解鎖。</p><form id="lock-f"><label>密碼<input id="lock-p" type="password" autocomplete="current-password" required></label><label class="ck"><input id="lock-r" type="checkbox" checked>在這台裝置保持解鎖</label><button id="lock-b">解鎖</button><p class="m" id="lock-m" role="status"></p></form></main>
+<main id="setup" class="gate" hidden><h1>設定密碼</h1><p>資料會用這個密碼加密。密碼只留在你的裝置，忘記就無法找回，請先記到安全的地方。</p>
+<form id="setup-f"><label>密碼（至少 12 個字）<input id="set-1" type="password" autocomplete="new-password" required></label><label>再輸入一次<input id="set-2" type="password" autocomplete="new-password" required></label><button>產生設定碼</button><p class="m" id="set-m" role="status"></p></form>
+<div id="set-done" hidden><p>把下面的設定碼貼給 Claude，就會完成設定。設定碼裡沒有你的密碼。</p><textarea id="set-out" rows="6" readonly aria-label="設定碼"></textarea><p></p><button id="set-copy" type="button">複製設定碼</button></div></main>
+<div id="app" hidden><p id="net" role="status" hidden></p>
+<div class="hs">
+  <header class="hs-head" id="top">
+    <h1>台股儀表板</h1>
+    <span class="hs-date" data-source="calendar"><span id="asof">—</span><span class="hs-fresh" id="fresh" hidden></span></span>
+  </header>
+  <nav class="hs-tabs" id="tabs" role="tablist">
+    <button class="hs-tab" role="tab" data-t="watch" aria-selected="true"><span class="l">我的觀察名單</span><span class="s">觀察</span></button>
+    <button class="hs-tab" role="tab" data-t="intel" aria-selected="false"><span class="l">市場情報</span><span class="s">情報</span></button>
+    <button class="hs-tab" role="tab" data-t="mkt" aria-selected="false"><span class="l">大盤</span><span class="s">大盤</span></button>
+    <button class="hs-tab" role="tab" data-t="all" aria-selected="false"><span class="l">全部台股</span><span class="s">全部</span></button>
+    <button class="hs-tab" role="tab" data-t="flow" aria-selected="false"><span class="l">資金動向</span><span class="s">資金</span></button>
+  </nav>
+
+  <div class="hs-page" id="tab-watch"></div>
+  <div class="hs-page" id="tab-intel" hidden></div>
+  <div class="hs-page" id="tab-mkt" hidden></div>
+  <div class="hs-page" id="tab-all" hidden></div>
+  <div class="hs-page" id="tab-flow" hidden></div>
+  <div class="hs-page" id="detail" hidden></div>
+
+  <p class="hs-foot">資料全部取自官方：股價與成交量來自臺灣證券交易所、證券櫃檯買賣中心的每日收盤行情；法人買賣超來自兩者的三大法人買賣資訊；月營收來自公開資訊觀測站。每個交易日晚間自動更新。漲紅跌綠。僅供學習與研究，不構成投資建議。</p>
+</div>
+
+<template id="tpl-watch">
+  <section class="hs-card" id="pos" data-source="indicators">
+    <h2>我的持股</h2>
+    <div class="hs-pos-tot" id="p-tot"></div>
+    <div class="hs-scroll">
+      <table id="p-table">
+        <thead><tr>
+          <th>代號</th><th>名稱</th><th class="n">股數</th><th class="n">買進價</th><th class="n">收盤</th><th class="n">漲跌幅</th>
+          <th class="n">損益</th><th class="n">報酬率</th><th class="n">停損</th><th class="n hs-hide-narrow">距停損</th><th class="n hs-hide-narrow">停利一</th><th>狀態</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="hs-note" id="pos-note">損益已扣除買進手續費，並預扣賣出手續費 0.1425% 和證交稅 0.3%，以最近收盤價計算。停損、停利以收盤價判斷。點任一列看細項。買賣後跟 Claude 說，持股會一起更新。</p>
+  </section>
+  <section class="hs-card" id="watch">
+    <div class="hs-add">
+      <input id="w-in" list="w-list" placeholder="輸入代號或名稱，例如 2330 或 台積電" aria-label="加入股票">
+      <datalist id="w-list"></datalist>
+      <button class="hs-btn" id="w-add">加入觀察名單</button>
+    </div>
+    <p class="hs-msg" id="w-msg"></p>
+    <div class="hs-wbar">分組<div class="hs-seg" id="w-grp"><button data-v="theme" aria-pressed="true">題材</button><button data-v="ind" aria-pressed="false">產業</button><button data-v="none" aria-pressed="false">不分組</button></div></div>
+    <div class="hs-scroll">
+      <table id="w-table" class="hs-click" data-source="indicators" data-row-key="code">
+        <thead><tr>
+          <th data-field="code"><button data-k="code">代號</button></th>
+          <th data-field="name"><button data-k="name">名稱</button></th>
+          <th class="n" data-field="close"><button data-k="close">收盤</button></th>
+          <th class="n" data-field="pct"><button data-k="pct">漲跌幅</button></th>
+          <th class="n hs-hide-narrow" data-field="d5"><button data-k="d5">5日</button></th>
+          <th class="n" data-field="d20"><button data-k="d20">20日</button></th>
+          <th class="n hs-hide-narrow" data-field="rsi"><button data-k="rsi">RSI</button></th>
+          <th class="n hs-hide-narrow" data-field="f5"><button data-k="f5">外資5日(張)</button></th>
+          <th class="hs-hide-narrow">近 60 日</th>
+          <th><span class="hs-muted">移除</span></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="hs-note" id="w-note">點任一列看細項。5日、20日是和 5、20 個交易日前收盤相比的漲跌幅。</p>
+  </section>
+</template>
+
+<template id="tpl-all">
+  <section class="hs-card" id="all-summary">
+    <h2>全部上市櫃股票</h2>
+    <p class="hs-note">共 <b id="a-n" data-source="breadth" data-field="n" data-row="0">—</b> 檔（含特別股，表格預設隱藏）。點產業可篩選表格，點股票看細項。</p>
+    <div class="hs-kpis">
+      <div class="hs-card"><div class="hs-label">上漲家數</div><div class="hs-big hs-up dash-skeleton" id="a-up" data-source="breadth" data-field="up" data-row="0">—</div></div>
+      <div class="hs-card"><div class="hs-label">下跌家數</div><div class="hs-big hs-dn dash-skeleton" id="a-dn" data-source="breadth" data-field="down" data-row="0">—</div></div>
+      <div class="hs-card"><div class="hs-label">平盤／未成交</div><div class="hs-big dash-skeleton" id="a-flat" data-source="breadth" data-field="flat" data-row="0">—</div></div>
+      <div class="hs-card"><div class="hs-label">總成交值</div><div class="hs-big dash-skeleton" id="a-val" data-source="breadth" data-field="value" data-row="0">—</div><div class="hs-sub">億元，上市＋上櫃</div></div>
+    </div>
+  </section>
+  <section class="hs-card" id="all-industry">
+    <h2>產業表現</h2>
+    <p class="hs-note">每個產業當日平均漲跌幅（不含特別股），依漲跌排序。</p>
+    <div class="hs-ind" id="ind-list" data-source="by_industry" data-row-key="industry"></div>
+  </section>
+  <section class="hs-card" id="all-table-card">
+    <div class="hs-filters">
+      <input type="search" id="a-q" placeholder="搜尋代號或名稱" aria-label="搜尋代號或名稱">
+      <select id="a-mk" aria-label="市場"><option value="">全部市場</option><option>上市</option><option>上櫃</option></select>
+      <select id="a-ind" aria-label="產業" data-source="by_industry"><option value="">全部產業</option></select>
+      <label class="hs-check"><input type="checkbox" id="a-pref"> 顯示特別股</label>
+    </div>
+    <p class="hs-note" id="a-count">—</p>
+    <div class="hs-tbox">
+      <table id="a-table" class="hs-click" data-source="market_val" data-row-key="code">
+        <thead><tr>
+          <th data-field="code"><button data-k="code">代號</button></th>
+          <th data-field="name"><button data-k="name">名稱</button></th>
+          <th class="hs-hide-narrow" data-field="industry"><button data-k="industry">產業</button></th>
+          <th class="n" data-field="close"><button data-k="close">收盤</button></th>
+          <th class="n" data-field="pct"><button data-k="pct">漲跌幅</button></th>
+          <th class="n hs-hide-narrow" data-field="vol"><button data-k="vol">成交量(張)</button></th>
+          <th class="n" data-field="value"><button data-k="value">成交值(億)</button></th>
+          <th class="n hs-hide-narrow" data-field="pe"><button data-k="pe">本益比</button></th>
+          <th class="n hs-hide-narrow" data-field="dy"><button data-k="dy">殖利率</button></th>
+          <th class="n hs-hide-narrow" data-field="pb"><button data-k="pb">淨值比</button></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button class="hs-btn" id="a-more" style="margin-top: var(--cds-gap-sm)" hidden>顯示更多</button>
+  </section>
+</template>
+
+<template id="tpl-flow">
+  <section class="hs-card" id="flow-intro">
+    <h2>資金動向</h2>
+    <p class="hs-note" id="fl-range" data-source="calendar">—</p>
+  </section>
+  <section class="hs-card" id="flow-industry">
+    <h2>法人資金流向哪些產業</h2>
+    <p class="hs-note">外資＋投信近 5 個交易日買賣超金額加總（億元，估算），紅色是淨買進、綠色是淨賣出。</p>
+    <div class="hs-ind hs-fi" id="fi-list" data-source="flow_by_industry" data-row-key="industry"></div>
+  </section>
+  <div class="hs-grid" id="flow-ranks">
+    <section class="hs-card" id="rk-foreign">
+      <div class="hs-rkhead"><h2>外資近 5 日</h2><div class="hs-seg" data-for="foreign"><button data-v="buy" aria-pressed="true">買超</button><button data-v="sell" aria-pressed="false">賣超</button></div></div>
+      <table class="hs-click hs-rk" id="rk-foreign-t" data-source="flow" data-row-key="code"><thead><tr><th>#</th><th data-field="name">名稱</th><th class="n" data-field="f5amt">金額(億)</th><th class="n hs-hide-narrow" data-field="f5">張數</th><th class="n" data-field="d5">5日漲跌</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="hs-card" id="rk-trust">
+      <div class="hs-rkhead"><h2>投信近 5 日</h2><div class="hs-seg" data-for="trust"><button data-v="buy" aria-pressed="true">買超</button><button data-v="sell" aria-pressed="false">賣超</button></div></div>
+      <table class="hs-click hs-rk" id="rk-trust-t" data-source="flow" data-row-key="code"><thead><tr><th>#</th><th data-field="name">名稱</th><th class="n" data-field="t5amt">金額(億)</th><th class="n hs-hide-narrow" data-field="t5">張數</th><th class="n" data-field="d5">5日漲跌</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="hs-card" id="rk-streak">
+      <div class="hs-rkhead"><h2>連續買超</h2><div class="hs-seg" data-for="streak"><button data-v="f" aria-pressed="true">外資</button><button data-v="t" aria-pressed="false">投信</button></div></div>
+      <table class="hs-click hs-rk" id="rk-streak-t" data-source="flow" data-row-key="code"><thead><tr><th>#</th><th data-field="name">名稱</th><th class="n" data-field="fstreak">連買天數</th><th class="n" data-field="fsamt">期間金額(億)</th><th class="n hs-hide-narrow" data-field="d5">5日漲跌</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="hs-card" id="rk-burst">
+      <div class="hs-rkhead"><h2>今日爆量</h2></div>
+      <table class="hs-click hs-rk" id="rk-burst-t" data-source="flow" data-row-key="code"><thead><tr><th>#</th><th data-field="name">名稱</th><th class="n" data-field="vratio">均量倍數</th><th class="n hs-hide-narrow" data-field="vol">成交量(張)</th><th class="n" data-field="pct">漲跌幅</th></tr></thead><tbody></tbody></table>
+    </section>
+  </div>
+  <p class="hs-note">怎麼看：金額＝買賣超張數 × 當日收盤價（估算），用金額排序才不會被股價高低影響。「連續買超」是到最新一日為止連續幾天淨買進（只列期間金額 1 億元以上）；「今日爆量」是成交量達 20 日均量 2 倍以上、且至少 1,000 張的股票。這些數字只說明已經發生的事，不代表接下來的漲跌。點任一列看細項。</p>
+</template>
+
+<template id="tpl-mkt">
+  <section class="hs-card" id="mk-head">
+    <h2>大盤</h2>
+    <p class="hs-sum" id="mk-sum" data-source="taiex" style="margin-top: var(--cds-gap-sm)">—</p>
+  </section>
+  <div class="hs-kpis" id="mk-kpis">
+    <div class="hs-card"><div class="hs-label">加權指數</div><div class="hs-big dash-skeleton" id="mk-c" data-source="taiex" data-field="c">—</div><div class="hs-sub" id="mk-chg" data-source="taiex" data-field="chg">—</div></div>
+    <div class="hs-card"><div class="hs-label">櫃買指數</div><div class="hs-big dash-skeleton" id="mk-otc" data-source="taiex" data-field="otc">—</div><div class="hs-sub" id="mk-otcchg" data-source="taiex" data-field="otc_chg">—</div></div>
+    <div class="hs-card"><div class="hs-label">上市成交金額</div><div class="hs-big dash-skeleton" id="mk-val" data-source="taiex" data-field="value">—</div><div class="hs-sub" id="mk-valr">—</div></div>
+    <div class="hs-card"><div class="hs-label">外資現貨買賣超（上市）</div><div class="hs-big dash-skeleton" id="mk-f" data-source="taiex" data-field="f">—</div><div class="hs-sub" id="mk-f5">—</div></div>
+    <div class="hs-card"><div class="hs-label">外資台指期淨部位</div><div class="hs-big dash-skeleton" id="mk-fut" data-source="taiex" data-field="fut_f">—</div><div class="hs-sub" id="mk-futd">—</div></div>
+    <div class="hs-card"><div class="hs-label">融資餘額（上市）</div><div class="hs-big dash-skeleton" id="mk-m" data-source="taiex" data-field="mamt">—</div><div class="hs-sub" id="mk-md">—</div></div>
+  </div>
+  <section class="hs-card" id="mk-chart">
+    <h2>加權指數近 60 個交易日</h2>
+    <div class="hs-legend"><span><b style="background: var(--hs-up)"></b>收紅（收盤高於開盤）</span><span><b style="background: var(--hs-dn)"></b>收黑</span><span><i style="background: var(--hs-c1)"></i>5 日均線</span><span><i style="background: var(--hs-c2)"></i>20 日均線</span><span>下方長條：成交金額</span></div>
+    <div class="hs-chart" id="mk-candle" data-source="taiex" style="min-height: 300px"></div>
+  </section>
+  <div class="hs-grid">
+    <section class="hs-card" id="mk-inst">
+      <h2>三大法人現貨買賣超（上市，億元）</h2>
+      <p class="hs-note">近 20 個交易日，紅色是買超、綠色是賣超。</p>
+      <div class="hs-mini" id="mk-ibox" data-source="taiex"></div>
+    </section>
+    <section class="hs-card" id="mk-futc">
+      <h2>外資台指期淨未平倉（口）</h2>
+      <p class="hs-note">負數代表外資手上的空單比多單多。數字越負，外資越看空；空單減少（數字往上）代表外資在回補。</p>
+      <div class="hs-chart" id="mk-futchart" data-source="taiex" style="min-height: 160px"></div>
+    </section>
+    <section class="hs-card" id="mk-marg">
+      <h2>融資餘額（上市，億元）</h2>
+      <p class="hs-note">散戶借錢買股的總金額。股市漲、融資也一路增加，代表散戶追價；指數跌、融資大減，常是斷頭賣壓出清。</p>
+      <div class="hs-chart" id="mk-mchart" data-source="taiex" style="min-height: 160px"></div>
+    </section>
+  </div>
+  <p class="hs-note">資料來源：臺灣證券交易所（加權指數、成交金額、三大法人買賣金額、融資餘額）、證券櫃檯買賣中心（櫃買指數）、臺灣期貨交易所（三大法人台指期未平倉）。</p>
+</template>
+
+<template id="tpl-detail">
+  <section class="hs-card" id="d-head">
+    <div class="hs-dhead">
+      <button class="hs-btn" id="d-back">← 返回</button>
+      <h2 id="d-title" data-source="market">—</h2>
+      <span class="hs-pill hs-muted" id="d-mk"></span>
+      <span class="hs-pill hs-muted" id="d-ind"></span>
+      <span class="sp"></span>
+      <button class="hs-btn" id="d-star">加入觀察名單</button>
+    </div>
+    <p class="hs-sum" id="d-sum" data-source="indicators" style="margin-top: var(--cds-gap-md)">—</p>
+  </section>
+  <div class="hs-kpis" id="d-kpis">
+    <div class="hs-card"><div class="hs-label">收盤</div><div class="hs-big dash-skeleton" id="k-close" data-source="indicators" data-field="close">—</div><div class="hs-sub" id="k-pct" data-source="indicators" data-field="pct">—</div></div>
+    <div class="hs-card"><div class="hs-label">20 日漲跌</div><div class="hs-big dash-skeleton" id="k-d20" data-source="indicators" data-field="d20">—</div><div class="hs-sub" id="k-d60" data-source="indicators" data-field="d60">—</div></div>
+    <div class="hs-card"><div class="hs-label">RSI（14 日）</div><div class="hs-big dash-skeleton" id="k-rsi" data-source="indicators" data-field="rsi">—</div><div class="hs-sub">70 以上偏熱，30 以下偏冷</div></div>
+    <div class="hs-card"><div class="hs-label">外資近 5 日</div><div class="hs-big dash-skeleton" id="k-f5" data-source="indicators" data-field="f5">—</div><div class="hs-sub" id="k-t5" data-source="indicators" data-field="t5">—</div></div>
+    <div class="hs-card"><div class="hs-label">成交量</div><div class="hs-big dash-skeleton" id="k-vol" data-source="indicators" data-field="vol">—</div><div class="hs-sub" id="k-vr" data-source="indicators" data-field="vratio">—</div></div>
+    <div class="hs-card"><div class="hs-label">本益比</div><div class="hs-big dash-skeleton" id="k-pe" data-source="valuation" data-field="pe">—</div><div class="hs-sub" id="k-dy" data-source="valuation" data-field="dy">—</div></div>
+  </div>
+  <section class="hs-card" id="d-price">
+    <div class="hs-rkhead"><h2 id="p-title">近 3 個月 K 線與成交量</h2>
+      <div style="display: flex; gap: var(--cds-gap-sm); flex-wrap: wrap">
+        <div class="hs-seg" id="p-range"><button data-v="3m" aria-pressed="true">3 個月</button><button data-v="1y" aria-pressed="false">1 年</button><button data-v="2y" aria-pressed="false">2 年</button></div>
+        <div class="hs-seg" id="p-iv"><button data-v="d" aria-pressed="true">日K</button><button data-v="w" aria-pressed="false">週K</button><button data-v="m" aria-pressed="false">月K</button></div>
+      </div></div>
+    <div class="hs-legend" id="p-legend"></div>
+    <div class="hs-chart" id="p-chart" data-source="history" style="min-height: 300px"></div>
+    <p class="hs-note" id="p-note" data-source="long_history" style="margin: var(--cds-gap-sm) 0 0">—</p>
+  </section>
+  <section class="hs-card" id="d-tech">
+    <h2>技術指標</h2>
+    <p class="hs-sum" id="t-sum" data-source="history" style="margin: var(--cds-gap-xs) 0 var(--cds-gap-md)">—</p>
+    <div class="hs-two">
+      <div><h3>KD（9 日）</h3><div class="hs-legend"><span><i style="background: var(--hs-c0)"></i>K</span><span><i style="background: var(--hs-c1)"></i>D</span><span>80 以上過熱、20 以下超賣</span></div><div class="hs-chart" id="t-kd" data-source="history" style="min-height: 140px"></div></div>
+      <div><h3>MACD（12, 26, 9）</h3><div class="hs-legend"><span><i style="background: var(--hs-c0)"></i>DIF</span><span><i style="background: var(--hs-c1)"></i>MACD</span><span>柱狀：DIF − MACD</span></div><div class="hs-chart" id="t-macd" data-source="history" style="min-height: 140px"></div></div>
+    </div>
+    <p class="hs-note" style="margin-top: var(--cds-gap-sm)">K 由下往上穿過 D 叫「黃金交叉」，由上往下叫「死亡交叉」；MACD 柱狀由綠翻紅代表短線動能轉強。指標只反映過去的價格，常會有假訊號，最好搭配量能與法人動向一起看。</p>
+  </section>
+  <section class="hs-card" id="d-margin">
+    <h2>融資融券（近 20 日，張）</h2>
+    <p class="hs-sum" id="g-sum" data-source="margin" style="margin: var(--cds-gap-xs) 0 var(--cds-gap-md)">—</p>
+    <div class="hs-two">
+      <div><h3>融資餘額（借錢買進）</h3><div class="hs-chart" id="g-m" data-source="margin" style="min-height: 140px"></div></div>
+      <div><h3>融券餘額（借股票賣出）</h3><div class="hs-chart" id="g-s" data-source="margin" style="min-height: 140px"></div></div>
+    </div>
+  </section>
+  <div class="hs-grid">
+    <section class="hs-card" id="d-inst">
+      <h2>三大法人買賣超（近 20 日，張）</h2>
+      <p class="hs-note">紅色是買超、綠色是賣超。</p>
+      <div class="hs-mini" id="i-box" data-source="inst"></div>
+    </section>
+    <section class="hs-card" id="d-rev">
+      <h2>月營收（近 12 個月，億元）</h2>
+      <p class="hs-note" id="r-note" data-source="monthly_rev">—</p>
+      <div class="hs-chart" id="r-chart" data-source="monthly_rev"></div>
+    </section>
+  </div>
+</template>
+
+<button id="logout" type="button">鎖定並清除這台裝置的登入</button></div>
+<script src="d3.min.js"></script><script src="app.js?v=e89ba0b35d"></script></body></html>
