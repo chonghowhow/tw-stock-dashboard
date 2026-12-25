@@ -7,7 +7,7 @@
     o.onsuccess = () => { const t = o.result.transaction('k', mode), r = fn(t.objectStore('k')); t.oncomplete = () => { ok(r && r.result); o.result.close(); }; t.onerror = () => no(t.error); }; });
   const kek = async (pw, salt, iter) => S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, await S.importKey('raw', te.encode(pw.normalize('NFKC')), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const show = (id) => ['lock', 'setup', 'app'].forEach(x => { $(x).hidden = x !== id; });
-  let priv = null, cur = null, busy = false;
+  let priv = null, cur = null, busy = false; const have = {};
 
   async function setup(pw) {
     const kp = await S.generateKey({ ...RSA, modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['encrypt', 'decrypt']);
@@ -32,10 +32,11 @@
     try {
       const m = await (await fetch('data/index.json', { cache: 'no-store' })).json();
       if (m.v !== cur) {
-        const [a, b] = await Promise.all([open('core', m.v), open('history', m.v)]);
-        use(a); use(b); cur = m.v; $('net').hidden = true;
-        open('long', m.v).then(use, () => dash._put({ long_history: null }));
+        const get = async (n) => { const v = m.f[n].v; if (have[n] === v) return; const o = await open(n, v); return () => { use(o); have[n] = v; }; };
+        (await Promise.all([get('core'), get('history')])).forEach(f => f && f()); cur = m.v;
+        get('long').then(f => f && f(), () => dash._put({ long_history: null }));
       }
+      $('net').hidden = true;
     } catch (e) {
       console.error(e); $('net').textContent = cur ? '現在連不上網路，顯示的是上次的資料。' : '資料載入失敗，請檢查網路後重新整理。'; $('net').hidden = false;
       if (!cur) dash._put({ market: null, history: null, calendar: null, taiex: null });

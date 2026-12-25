@@ -1,4 +1,4 @@
-const V = 'hs-e89ba0b35d', SHELL = ['./', 'app.js?v=e89ba0b35d', 'app.css?v=e89ba0b35d', 'd3.min.js', 'icon-192.png', 'manifest.webmanifest'];
+const V = 'hs-536513740b', SHELL = ['./', 'app.js?v=536513740b', 'app.css?v=536513740b', 'd3.min.js', 'icon-192.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V && x !== 'hs-data').map(x => caches.delete(x)))).then(() => self.clients.claim())));
 // 先用網路，沒網路才用上次的（資料檔本身是加密的）
