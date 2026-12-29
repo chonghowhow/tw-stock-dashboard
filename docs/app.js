@@ -48,104 +48,65 @@ window.claude = (function () {
 })();
 
 document.addEventListener('hs-start', () => {
-dash.calc('thesis_gap', {
-  title: '離打平還差多少',
-  description: '投資論點裡每檔持股的打平價，和最新收盤價相比還要漲多少才回本。',
-  inputs: ['thesis', 'market'],
-  fn: (thesis, market) => {
-    const M = new Map(market.map(r => [r.code, r]));
-    return thesis.map(t => {
-      const m = M.get(t.code);
-      const close = m ? m.close : null;
-      return { code: t.code, name: t.name, close, breakeven: t.breakeven,
-        gap: close != null && t.breakeven ? t.breakeven / close - 1 : null };
-    });
-  }
-});
-
 window.hsIntel = (function () {
-  let host = null, openDetail = null;
+  const wired = {}, opened = new Map();
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const arr = (x) => Array.isArray(x) ? x : (typeof x === 'string' ? (() => { try { const v = JSON.parse(x); return Array.isArray(v) ? v : []; } catch (e) { return []; } })() : []);
   const fmtD = (s) => { const p = String(s || '').split('-'); return p.length === 3 ? `${+p[1]}/${+p[2]}` : String(s || ''); };
   const failBox = (box) => { box.replaceChildren(); const f = el('div', 'hs-fail', '載入失敗'); box.appendChild(f); };
 
-  function wire(h, od) {
-    host = h; openDetail = od;
-    const sec = (id, title, note, bodyId, bodySrc, extraCls) => {
-      const s = el('section', 'hs-card'); s.id = id; s.setAttribute('data-embeddable', '');
-      s.appendChild(el('h2', null, title));
-      const n = el('p', 'hs-note', note); n.id = id + '-note'; s.appendChild(n);
-      const b = el('div', extraCls || ''); b.id = bodyId; b.setAttribute('data-source', bodySrc); s.appendChild(b);
-      host.appendChild(s);
-    };
-    sec('in-brief', '市場重點', '—', 'in-brief-list', 'brief', 'hs-in-brief');
-    sec('in-themes', '概念股亮點', '「短線動能」看最近的盤面和法人買賣，「明年看法」看各家投顧的 2027 年展望。有亮點不代表適合現在買，請一併看風險。點股票可以看細項。', 'in-themes-list', 'themes', 'hs-grid');
-    sec('in-thesis', '我的持股：投資論點追蹤', '你的目標是等打平。這裡記錄當初買進的理由和要追蹤的指標，綠燈代表理由還成立、黃燈要留意、紅燈代表轉弱。', 'in-thesis-list', 'thesis thesis_gap', 'hs-grid');
-    sec('in-cal', '接下來的重要事件', '依日期排序，「高」代表對你的持股或大盤影響較大。日期標「待公告」的是預估，以官方公告為準。', 'in-cal-box', 'catalysts', 'hs-scroll');
-    sec('in-sec', '產業觀察', '你的持股和觀察名單相關的產業。點股票代號可以看細項。', 'in-sec-list', 'sectors', 'hs-grid');
-    host.appendChild(el('p', 'hs-note', '市場重點、投資論點和產業觀察由 Claude 整理公開新聞與官方資料後寫成，每次你說「更新」時一起更新。這是分析，不是買賣建議。'));
-    host.addEventListener('click', (ev) => { const a = ev.target.closest('[data-code]'); if (a && openDetail) openDetail(a.dataset.code); });
+  const sec = (host, id, title, note, bodyId, cls) => {
+    const s = el('section', 'hs-card'); s.id = id; s.appendChild(el('h2', null, title));
+    if (note) { const n = el('p', 'hs-note', note); n.id = id + '-note'; s.appendChild(n); }
+    const b = el('div', cls || ''); b.id = bodyId; s.appendChild(b); host.appendChild(s);
+  };
+  const clicks = (host, od) => host.addEventListener('click', (ev) => { const a = ev.target.closest('[data-code]'); if (a) od(a.dataset.code); });
+  function wireHome(main, side, od) {
+    const b = el('div'); b.id = 'in-brief-list'; const n = el('p', 'hs-note'); n.id = 'in-brief-note'; main.append(b, n);
+    sec(side, 'in-cal', '接下來的重要事件', '', 'in-cal-box'); clicks(main, od); wired.home = true;
   }
+  function wireSec(host, od) {
+    sec(host, 'in-themes', '概念股亮點', '「短線動能」看最近的盤面和法人買賣，「明年看法」看各家投顧的 2027 年展望。有亮點不代表適合現在買，請一併看風險。', 'in-themes-list');
+    sec(host, 'in-sec', '產業觀察', '你的持股和自選股相關的產業。', 'in-sec-list');
+    clicks(host, od); wired.sec = true;
+  }
+  // 可展開的一列；重畫時記得哪些是開著的
+  function fold(key, title, def) {
+    const d = el('details', 'hs-fold'), s = el('summary'), body = el('div', 'bd');
+    if (title instanceof Node) s.appendChild(title); else s.textContent = title;
+    d.open = opened.has(key) ? opened.get(key) : !!def; d.append(s, body);
+    s.addEventListener('click', () => opened.set(key, !d.open));   // 點下去的當下就記住，不等 toggle
+    return { el: d, body };
+  }
+  const mood = (t) => el('span', 'hs-mood ' + (t === '偏多' ? 'hs-up' : t === '偏空' ? 'hs-dn' : 'hs-muted'), t);
 
   function drawBrief() {
     const box = document.getElementById('in-brief-list'), note = document.getElementById('in-brief-note');
     const d = dash.data('brief');
-    if (d.status !== 'ok') { box.replaceChildren(); if (d.status === 'error') { failBox(box); note.textContent = ''; } return; }
+    if (d.status !== 'ok') { if (d.status === 'error') failBox(box); else box.replaceChildren(el('div', 'hs-empty', '載入中…')); return; }
     const rows = [...d.data].sort((a, b) => a.order - b.order);
-    note.textContent = rows[0] ? `整理時間 ${String(rows[0].date).replace(/-/g, '/')}。紅色標籤是對台股偏多，綠色是偏空。` : '目前沒有內容。';
+    note.textContent = rows.length ? '紅字是對台股偏多，綠字是偏空。由 Claude 整理公開新聞與官方資料，是分析，不是買賣建議。' : '目前沒有內容。';
     box.replaceChildren();
-    rows.forEach(r => {
-      const it = el('div', 'hs-in-item'); it.dataset.source = 'brief'; it.dataset.where = 'order=' + r.order;
-      const top = el('div', 'hs-in-top');
-      top.appendChild(el('span', 'hs-pill hs-muted', r.cat));
-      const im = el('span', 'hs-flag ' + (r.impact === '偏多' ? 'good' : r.impact === '偏空' ? 'bad' : 'ok'), r.impact);
-      im.dataset.field = 'impact'; top.appendChild(im);
-      const t = el('b', 'hs-in-title', r.title); t.dataset.field = 'title'; top.appendChild(t);
-      it.appendChild(top);
-      const p = el('p', 'hs-in-text', r.text); p.dataset.field = 'text'; it.appendChild(p);
-      box.appendChild(it);
+    rows.forEach((r, i) => {
+      const h = el('div', 'hs-news'), m = el('div', 'meta'); m.append(mood(r.impact), el('span', 'hs-muted', `${r.cat}・${fmtD(r.date)}`));
+      h.append(m, el('h2', null, r.title));
+      const f = fold('b-' + r.title, h, i === 0); f.body.appendChild(el('p', 'hs-in-text', r.text)); box.appendChild(f.el);
     });
   }
 
-  function drawThesis() {
-    const box = document.getElementById('in-thesis-list');
-    const d = dash.data('thesis'), g = dash.data('thesis_gap');
-    if (d.status !== 'ok') { box.replaceChildren(); if (d.status === 'error') failBox(box); return; }
-    const G = g.status === 'ok' ? new Map(g.data.map(r => [r.code, r])) : new Map();
-    box.replaceChildren();
-    d.data.forEach(t => {
-      const c = el('div', 'hs-card hs-in-th'); c.dataset.source = 'thesis'; c.dataset.where = 'code=' + t.code;
-      const head = el('div', 'hs-in-top');
-      const nm = el('button', 'hs-in-link', `${t.code} ${t.name}`); nm.dataset.code = t.code; head.appendChild(nm);
-      head.appendChild(el('span', 'hs-pill hs-muted', t.goal));
-      c.appendChild(head);
-      const gr = G.get(t.code);
-      const nums = el('div', 'hs-in-nums');
-      const num = (lbl, val, src, field) => { const w = el('div', 'hs-label', lbl); const b = el('b', null, val); if (src) { b.dataset.source = src; b.dataset.field = field; b.dataset.where = 'code=' + t.code; } w.appendChild(b); nums.appendChild(w); };
-      num('打平價', String(t.breakeven), 'thesis', 'breakeven');
-      num('最新收盤', gr && gr.close != null ? String(gr.close) : '—', 'thesis_gap', 'close');
-      num('還要漲', gr && gr.gap != null ? (gr.gap > 0 ? '+' : '') + d3.format('.1%')(gr.gap) : '—', 'thesis_gap', 'gap');
-      c.appendChild(nums);
-      c.appendChild(el('h3', 'hs-in-h', '買進理由'));
-      const ul = el('ul', 'hs-in-ul'); arr(t.points).forEach(s => ul.appendChild(el('li', null, s))); c.appendChild(ul);
-      c.appendChild(el('h3', 'hs-in-h', '追蹤指標'));
-      const kl = el('div', 'hs-in-kpis');
-      arr(t.kpis).forEach(k => {
-        const row = el('div', 'hs-in-kpi');
-        row.appendChild(el('span', 'hs-in-dot ' + (k.status || 'watch')));
-        const tx = el('div'); tx.appendChild(el('b', null, k.name)); tx.appendChild(el('div', 'hs-muted', k.note));
-        row.appendChild(tx); kl.appendChild(row);
-      });
-      c.appendChild(kl);
-      c.appendChild(el('h3', 'hs-in-h', '風險'));
-      const rl = el('ul', 'hs-in-ul'); arr(t.risks).forEach(s => rl.appendChild(el('li', null, s))); c.appendChild(rl);
-      const v = el('p', 'hs-in-verdict', t.verdict); v.dataset.field = 'verdict'; c.appendChild(v);
-      c.appendChild(el('p', 'hs-muted', `重新檢視時間：${t.review}・更新於 ${String(t.updated).replace(/-/g, '/')}`));
-      box.appendChild(c);
+  function thesisBody(c, t) {
+    c.appendChild(el('h3', 'hs-in-h', '追蹤指標'));
+    const S = { ok: '成立', bad: '轉弱' };
+    arr(t.kpis).forEach(k => {
+      const row = el('div', 'hs-in-kpi'); row.appendChild(el('span', 'hs-in-st ' + (S[k.status] ? k.status : 'watch'), S[k.status] || '留意'));
+      const tx = el('div'); tx.append(el('b', null, k.name), el('div', 'hs-muted', k.note)); row.appendChild(tx); c.appendChild(row);
     });
+    [['買進理由', t.points], ['風險', t.risks]].forEach(([h, v]) => { c.appendChild(el('h3', 'hs-in-h', h)); const ul = el('ul', 'hs-in-ul'); arr(v).forEach(s => ul.appendChild(el('li', null, s))); c.appendChild(ul); });
+    c.appendChild(el('p', 'hs-muted', `目標：${t.goal}・重新檢視：${t.review}・更新於 ${String(t.updated).replace(/-/g, '/')}`));
   }
 
+  // （三）21:30 → 週三 21:30；前 → 1/10 前
+  const whenText = (r) => { const w = String(r.when || '').trim().replace(/^（([一二三四五六日])）\s*/, '週$1 ').trim(); return w.startsWith('前') ? `${fmtD(r.date)} ${w}` : w; };
   function drawCal() {
     const box = document.getElementById('in-cal-box');
     const d = dash.data('catalysts');
@@ -155,21 +116,12 @@ window.hsIntel = (function () {
     const rows = d.data.filter(r => String(r.date) >= today).sort((a, b) => a.date < b.date ? -1 : 1);
     box.replaceChildren();
     if (!rows.length) { box.appendChild(el('div', 'hs-empty', '目前沒有登錄的未來事件。')); return; }
-    const tbl = el('table'); tbl.dataset.source = 'catalysts'; tbl.dataset.rowKey = 'id';
-    const th = el('thead'), tr0 = el('tr');
-    [['日期', 'date'], ['事件', 'event'], ['地區', 'region', 'hs-hide-narrow'], ['影響', 'level'], ['為什麼重要', 'why', 'hs-hide-narrow']].forEach(([t, f, cls]) => { const h = el('th', cls || null, t); h.dataset.field = f; tr0.appendChild(h); });
-    th.appendChild(tr0); tbl.appendChild(th);
-    const tb = el('tbody');
-    rows.forEach(r => {
-      const tr = el('tr'); tr.dataset.key = r.id;
-      tr.appendChild(el('td', null, fmtD(r.date) + ' ' + (r.when || '')));
-      const ev = el('td', 'wrap'); ev.appendChild(el('span', 'hs-name', r.event)); const sub = el('div', 'hs-muted hs-in-narrow', r.why); ev.appendChild(sub); tr.appendChild(ev);
-      tr.appendChild(el('td', 'hs-hide-narrow hs-muted', r.region));
-      const lv = el('td'); lv.appendChild(el('span', 'hs-flag ' + (r.level === '高' ? 'warn' : 'ok'), r.level)); tr.appendChild(lv);
-      tr.appendChild(el('td', 'wrap hs-hide-narrow hs-muted', r.why));
-      tb.appendChild(tr);
-    });
-    tbl.appendChild(tb); box.appendChild(tbl);
+    const row = (r) => {
+      const h = el('div', 'hs-ev'), t = el('div'); t.append(el('b', null, r.event), el('div', 'hs-muted', [r.region, whenText(r), r.level === '高' ? '影響大' : ''].filter(Boolean).join('・')));
+      h.append(el('span', 'd', fmtD(r.date)), t); const f = fold('e-' + r.id, h); f.body.appendChild(el('p', 'hs-in-text', r.why)); return f.el;
+    };
+    rows.slice(0, 5).forEach(r => box.appendChild(row(r)));
+    if (rows.length > 5) { const f = fold('e-more', `之後還有 ${rows.length - 5} 件`); f.el.classList.add('more'); rows.slice(5).forEach(r => f.body.appendChild(row(r))); box.appendChild(f.el); }
   }
 
   function drawSec() {
@@ -179,11 +131,8 @@ window.hsIntel = (function () {
     const M = m.status === 'ok' ? new Map(m.data.map(r => [r.code, r])) : new Map();
     box.replaceChildren();
     d.data.forEach(s => {
-      const c = el('div', 'hs-card'); c.dataset.source = 'sectors'; c.dataset.where = 'sector=' + s.sector;
-      const head = el('div', 'hs-in-top');
-      head.appendChild(el('b', 'hs-in-title', s.sector));
-      head.appendChild(el('span', 'hs-flag ' + (s.stance === '偏多' ? 'good' : s.stance === '偏空' ? 'bad' : 'ok'), s.stance));
-      c.appendChild(head);
+      const head = el('div', 'hs-row'); head.append(el('b', null, s.sector), mood(s.stance));
+      const f = fold('s-' + s.sector, head), c = f.body;
       const p = el('p', 'hs-in-text', s.summary); p.dataset.field = 'summary'; c.appendChild(p);
       c.appendChild(el('h3', 'hs-in-h', '推動因素'));
       const a = el('ul', 'hs-in-ul'); arr(s.drivers).forEach(x => a.appendChild(el('li', null, x))); c.appendChild(a);
@@ -192,7 +141,7 @@ window.hsIntel = (function () {
       const cs = el('div', 'hs-in-codes');
       arr(s.codes).forEach(code => { const r = M.get(code); const bt = el('button', 'hs-chip', r ? `${code} ${r.name}` : code); bt.dataset.code = code; cs.appendChild(bt); });
       c.appendChild(cs);
-      box.appendChild(c);
+      box.appendChild(f.el);
     });
   }
 
@@ -204,12 +153,8 @@ window.hsIntel = (function () {
     const stars = (n) => n > 0 ? '★'.repeat(n) + '☆'.repeat(3 - n) : '轉弱';
     box.replaceChildren();
     [...d.data].sort((a, b) => a.order - b.order).forEach(t => {
-      const c = el('div', 'hs-card hs-in-th'); c.dataset.source = 'themes'; c.dataset.where = 'theme=' + t.theme;
-      c.appendChild(el('b', 'hs-in-title', t.theme));
-      const nums = el('div', 'hs-in-nums');
-      const box2 = (lbl, n, f) => { const w = el('div', 'hs-label', lbl); const b = el('b', null, stars(n)); b.dataset.field = f; if (n === 0) b.className = 'hs-dn'; w.appendChild(b); nums.appendChild(w); };
-      box2('短線動能', t.momentum, 'momentum'); box2('明年看法', t.consensus, 'consensus');
-      c.appendChild(nums);
+      const head = el('div', 'hs-row'); head.append(el('b', null, t.theme), el('span', 'hs-muted', `短線 ${stars(t.momentum)}　明年 ${stars(t.consensus)}`));
+      const f = fold('t-' + t.theme, head), c = f.body;
       c.appendChild(el('h3', 'hs-in-h', '訊號'));
       const s = el('p', 'hs-in-text', t.signal); s.dataset.field = 'signal'; c.appendChild(s);
       c.appendChild(el('h3', 'hs-in-h', '原因'));
@@ -224,15 +169,15 @@ window.hsIntel = (function () {
         cs.appendChild(bt);
       });
       c.appendChild(cs);
-      box.appendChild(c);
+      box.appendChild(f.el);
     });
   }
 
-  function draw() {
-    if (!host) return;
-    drawBrief(); drawThemes(); drawThesis(); drawCal(); drawSec();
+  function draw(p) {
+    if (!wired[p]) return;
+    if (p === 'home') { drawBrief(); drawCal(); } else { drawThemes(); drawSec(); }
   }
-  return { wire, draw };
+  return { wireHome, wireSec, draw, fold, thesisBody };
 })();
 
 const HS_THEMES = [["晶圓代工", ["2330", "2303"]], ["IC設計/ASIC", ["2454", "3661"]], ["記憶體", ["2344", "2408", "2337"]], ["AI伺服器組裝", ["2317", "2382"]], ["散熱", ["3017", "3324"]], ["電源", ["2308", "2301"]], ["CCL銅箔基板", ["2383", "6274"]], ["玻纖布", ["1802", "1815"]], ["PCB/載板", ["3037", "2368"]], ["矽光子/光通訊", ["4979", "3081"]], ["被動元件", ["2327", "2492"]], ["功率半導體", ["2481", "5425"]], ["半導體設備", ["3131", "6187"]], ["貨櫃航運", ["2603", "2609"]], ["航空", ["2618", "2610"]], ["金控", ["2891", "2881"]], ["電信", ["2412", "3045"]], ["生技", ["6446", "6472"]], ["紡織成衣", ["1476", "1477"]], ["鋼鐵", ["2002", "2027"]], ["重電", ["1519", "1503"]], ["軍工/無人機", ["2634", "8033"]], ["機器人/自動化", ["2049", "1590"]]];
@@ -409,32 +354,36 @@ dash.calc('market_val', {
   const toggleWatch = (c) => saveWatch(inWatch(c) ? watch.filter(x => x !== c) : watch.concat(c));
 
   // ---------- pages ----------
-  let page = 'watch', lastTab = 'watch', cur = null;
+  let page = 'home', lastTab = 'home', cur = null, lastY = 0, dsub = 'px';
+  const TITLE = { home: '市場重點', hold: '我的持股', watch: '自選股', mkt: '市場', flow: '市場', sec: '市場', all: '搜尋股票' }, MK = ['mkt', 'flow', 'sec'];
   const built = {};
   function ensure(p) {
     if (built[p]) return;
     const host = p === 'detail' ? $('detail') : $('tab-' + p);
     const tp = $('tpl-' + p); if (tp) host.appendChild(tp.content.cloneNode(true));
     built[p] = true;
-    ({ watch: wireWatch, mkt: wireMkt, all: wireAll, flow: wireFlow, detail: wireDetail, intel: () => window.hsIntel.wire(host, openDetail) })[p]();
+    ({ home: wireHome, hold: wireHold, watch: wireWatch, mkt: wireMkt, all: wireAll, flow: wireFlow, sec: wireSec, detail: wireDetail })[p]();
   }
   function show(p) {
     page = p;
     if (p !== 'detail') lastTab = p;
-    $('tabs').hidden = p === 'detail';
-    ['watch', 'intel', 'mkt', 'all', 'flow'].forEach(t => { $('tab-' + t).hidden = p !== t; }); $('detail').hidden = p !== 'detail';
-    document.querySelectorAll('.hs-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === p)));
+    $('top').hidden = p === 'detail'; $('ttl').textContent = TITLE[p] || ''; $('mk-sub').hidden = !MK.includes(p);
+    $('mk-sub').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === p)));
+    Object.keys(TITLE).forEach(t => { $('tab-' + t).hidden = p !== t; }); $('detail').hidden = p !== 'detail';
+    document.querySelectorAll('.hs-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === (MK.includes(lastTab) ? 'mkt' : lastTab))));
     ensure(p);
     dash.setLink(p === 'detail' ? 'detail' : 'tab-' + p);
     redraw();
   }
   function openDetail(code) {
-    if (cur !== code) { pr.range = '3m'; pr.iv = 'd'; }
+    if (cur !== code) { pr.range = '3m'; pr.iv = 'd'; dsub = 'px'; }
+    if (page !== 'detail') lastY = window.scrollY;
     cur = code; dash.setParams({ stock: code });
     show('detail');
     window.scrollTo({ top: 0 });
   }
   document.querySelectorAll('.hs-tab').forEach(b => b.addEventListener('click', () => show(b.dataset.t)));
+  $('mk-sub').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-v]'); if (b) show(b.dataset.v); });
 
   function redraw() {
     drawAsof();
@@ -442,7 +391,9 @@ dash.calc('market_val', {
     if (page === 'all' && built.all) drawAll();
     if (page === 'flow' && built.flow) drawFlow();
     if (page === 'mkt' && built.mkt) drawMkt();
-    if (page === 'intel' && built.intel) window.hsIntel.draw();
+    if (page === 'home' && built.home) { drawStrip(); window.hsIntel.draw('home'); }
+    if (page === 'hold' && built.hold) drawHold();
+    if (page === 'sec' && built.sec) { drawSummary(); drawIndustry(); window.hsIntel.draw('sec'); }
     if (page === 'detail' && built.detail) drawDetail();
   }
   dash.onData(redraw);
@@ -452,11 +403,11 @@ dash.calc('market_val', {
     if (c.status !== 'ok') { $('asof').textContent = c.status === 'error' ? '' : '—'; fr.hidden = true; return; }
     const p = c.data.find(r => r.kind === 'price'), u = c.data.find(r => r.kind === 'updated');
     const pl = p ? hsArr(p.list) : [], d = pl[pl.length - 1];
-    $('asof').textContent = d ? `資料日期 ${d.replace(/-/g, '/')} 收盤` : '';
+    $('asof').textContent = d ? `${+d.slice(5, 7)}/${+d.slice(8)}（${'日一二三四五六'[new Date(d + 'T00:00:00Z').getUTCDay()]}）收盤` : '';
     const ul = u ? hsArr(u.list) : [], ut = ul[0] ? new Date(ul[0]) : null;
-    // most recent weekday whose 20:00 (Taipei) has passed
+    // most recent weekday whose 19:00 (Taipei) has passed
     const now = new Date(), tpe = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
-    const exp = new Date(tpe); if (tpe.getHours() < 23) exp.setDate(exp.getDate() - 1);
+    const exp = new Date(tpe); if (tpe.getHours() < 19) exp.setDate(exp.getDate() - 1);
     while (exp.getDay() === 0 || exp.getDay() === 6) exp.setDate(exp.getDate() - 1);
     const expS = `${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, '0')}-${String(exp.getDate()).padStart(2, '0')}`;
     const stale = d && d < expS;
@@ -465,9 +416,9 @@ dash.calc('market_val', {
       const h = Math.max(0, (now - ut) / 3600000);
       const ago = h < 1 ? '不到 1 小時前' : h < 24 ? `${Math.floor(h)} 小時前` : `${Math.floor(h / 24)} 天前`;
       const ut8 = new Date(ut.getTime() + (ut.getTimezoneOffset() + 480) * 60000);
-      txt = `最後更新 ${ut8.getMonth() + 1}/${ut8.getDate()} ${String(ut8.getHours()).padStart(2, '0')}:${String(ut8.getMinutes()).padStart(2, '0')}（${ago}）`;
+      txt = `更新於 ${ut8.getMonth() + 1}/${ut8.getDate()} ${String(ut8.getHours()).padStart(2, '0')}:${String(ut8.getMinutes()).padStart(2, '0')}（${ago}）`;
     }
-    if (stale) txt += (txt ? '・' : '') + `還沒有 ${+expS.slice(5, 7)}/${+expS.slice(8)} 的資料（當天休市，或還沒更新）`;
+    if (stale) txt += (txt ? '・' : '') + `還沒有 ${+expS.slice(5, 7)}/${+expS.slice(8)} 的資料（休市，或還沒更新）`;
     fr.textContent = txt; fr.hidden = !txt; fr.classList.toggle('stale', !!stale);
   }
 
@@ -497,7 +448,7 @@ dash.calc('market_val', {
     };
     $('w-add').addEventListener('click', add);
     $('w-in').addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
-    $('p-table').querySelector('tbody').addEventListener('click', (ev) => { const tr = ev.target.closest('tr[data-key]'); if (tr) openDetail(tr.dataset.key); });
+    $('w-edit').addEventListener('click', () => { const on = $('watch').classList.toggle('editing'); $('w-addrow').hidden = !on; $('w-edit').textContent = on ? '完成' : '編輯名單'; $('w-edit').setAttribute('aria-pressed', String(on)); $('w-edit').setAttribute('aria-expanded', String(on)); if (!on) msg(''); });
     $('w-table').querySelector('thead').addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-k]'); if (!b) return;
       if (wKey === b.dataset.k) wDir = -wDir; else { wKey = b.dataset.k; wDir = ['code', 'name'].includes(wKey) ? 1 : -1; }
@@ -510,50 +461,71 @@ dash.calc('market_val', {
     });
   }
   let listFilled = false;
-  function drawPos() {
-    const card = $('pos'); if (!card) return;
-    card.hidden = !(pos && pos.length);
-    if (!pos || !pos.length) return;
-    const ind = dash.data('indicators');
-    const tb = $('p-table').querySelector('tbody'); tb.replaceChildren();
-    const I = ind.status === 'ok' ? new Map(ind.data.map(r => [r.code, r])) : new Map();
+  // ---------- home ----------
+  const E = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  function wireHome() { window.hsIntel.wireHome($('hm-main'), $('hm-side'), openDetail); }
+  function drawStrip() {
+    const d = dash.data('taiex'), box = $('hm-strip'); if (d.status !== 'ok') return;
+    const L = [...d.data].sort((a, b) => a.date < b.date ? -1 : 1).pop(); box.replaceChildren(); if (!L) return;
+    const it = (l, v, sub, x) => { const w = E('div'); w.append(E('div', 'hs-label', l), E('div', 'v', v), E('div', 'hs-sub ' + sign(x), sub)); box.appendChild(w); };
+    const r = (c, chg) => c != null && chg != null ? pct(chg / (c - chg)) : '—';
+    it('加權指數', L.c == null ? '—' : f2(L.c), r(L.c, L.chg), L.chg);
+    it('櫃買指數', L.otc == null ? '—' : f2(L.otc), r(L.otc, L.otc_chg), L.otc_chg);
+    it('外資（億）', L.f == null ? '—' : sint(Math.round(L.f)), L.f == null ? '' : L.f > 0 ? '買超' : L.f < 0 ? '賣超' : '持平', L.f);
+  }
+
+  // ---------- holdings ----------
+  function wireHold() { $('h-list').addEventListener('click', (ev) => { const a = ev.target.closest('[data-code]'); if (a) openDetail(a.dataset.code); }); }
+  function drawHold() {
+    const ind = dash.data('indicators'), th = dash.data('thesis'), box = $('h-list'), tot = $('p-tot');
+    if (ind.status === 'error') { tot.replaceChildren(); fail(box); return; }
+    if (ind.status !== 'ok') { box.replaceChildren(E('div', 'hs-empty', '載入中…')); return; }
+    const I = new Map(ind.data.map(r => [r.code, r])), T = th.status === 'ok' ? th.data : [], list = pos || [];
     let tc = 0, tv = 0, tpl = 0, all = true;
-    pos.forEach(p => {
-      const r = I.get(p.code), c = r ? r.close : null;
-      const tr = document.createElement('tr'); tr.dataset.key = p.code;
-      const cell = (t, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = t; tr.appendChild(td); return td; };
+    box.replaceChildren(); tot.replaceChildren();
+    const card = (code, name, p, t) => {
+      const r = I.get(code), c = r ? r.close : null, a = E('article', 'hs-hold');
       let pl = null, rr = null;
-      if (c != null) { const v = c * p.shares; const net = v - Math.max(1, Math.floor(v * 0.001425)) - Math.floor(v * 0.003); pl = Math.round(net - p.cost); rr = pl / p.cost; tc += p.cost; tv += net; tpl += pl; } else all = false;
-      cell(p.code, 'hs-muted'); cell(r ? r.name : (p.name || ''), 'hs-name');
-      cell(int(p.shares), 'n'); cell(price(p.price), 'n'); cell(price(c), 'n'); cell(pct(r ? r.pct : null), 'n ' + sign(r ? r.pct : 0));
-      cell(sint(pl), 'n ' + sign(pl)); cell(pct(rr), 'n ' + sign(rr));
-      cell(p.stop != null ? '收盤 < ' + price(p.stop) : '—', 'n');
-      const ds = c != null && p.stop != null ? (c - p.stop) / c : null;
-      cell(ds == null ? '—' : pct1(ds), 'n hs-hide-narrow');
-      cell(p.tp1 != null ? price(p.tp1) : '—', 'n hs-hide-narrow');
-      const st = cell(''); const f = document.createElement('span'); f.className = 'hs-flag';
-      let lbl = '持有中', k = 'ok';
-      if (c != null && p.stop != null && c < p.stop) { lbl = '已觸發停損'; k = 'bad'; }
-      else if (p.maxLoss != null && pl != null && -pl > p.maxLoss) { lbl = '超過虧損上限'; k = 'bad'; }
-      else if (c != null && p.tp1 != null && c >= p.tp1) { lbl = '到達停利一'; k = 'good'; }
-      else if (ds != null && ds < 0.03) { lbl = '接近停損'; k = 'warn'; }
-      f.classList.add(k); f.textContent = lbl; st.appendChild(f);
-      const L = ['', '', '股數', '買進價', '收盤', '漲跌幅', '損益', '報酬率', '停損', '距停損', '停利一', '']; [...tr.children].forEach((td, i) => { td.dataset.l = L[i]; });
-      if (p.maxLoss != null) st.title = '最大可承受虧損 ' + int(p.maxLoss) + ' 元';
-      tb.appendChild(tr);
-    });
-    const tot = $('p-tot'); tot.replaceChildren();
-    const box = (l, v, cls) => { const d = document.createElement('div'); d.className = 'hs-label'; d.textContent = l; const b = document.createElement('b'); b.textContent = v; if (cls) b.className = cls; d.appendChild(b); tot.appendChild(d); };
-    if (all && tc) { box('總成本', int(Math.round(tc))); box('目前市值（扣除賣出費用）', int(Math.round(tv))); box('合計損益', sint(tpl), sign(tpl)); box('合計報酬率', pct(tpl / tc), sign(tpl)); }
+      if (p) { if (c != null) { const v = c * p.shares, net = v - Math.max(1, Math.floor(v * 0.001425)) - Math.floor(v * 0.003); pl = Math.round(net - p.cost); rr = pl / p.cost; tc += p.cost; tv += net; tpl += pl; } else all = false; }
+      const hd = E('div', 'hd'), nm = E('button', 'hs-link', name); nm.dataset.code = code; hd.append(nm, E('span', 'hs-muted', code));
+      if (p) {
+        const ds = c != null && p.stop != null ? (c - p.stop) / c : null;
+        let lbl = '持有中', k = '';
+        if (c != null && p.stop != null && c < p.stop) { lbl = '已跌破停損價'; k = 'warn'; }
+        else if (p.maxLoss != null && pl != null && -pl > p.maxLoss) { lbl = '超過虧損上限'; k = 'warn'; }
+        else if (c != null && p.tp1 != null && c >= p.tp1) { lbl = '到達停利一'; k = 'warn'; }
+        else if (ds != null && ds < 0.03) { lbl = '接近停損'; k = 'warn'; }
+        const f = E('span', 'hs-state ' + k, lbl); if (p.maxLoss != null) f.title = '最大可承受虧損 ' + int(p.maxLoss) + ' 元'; hd.append(f);
+      }
+      a.append(hd);
+      const nums = (cls, arr) => { const w = E('div', cls); arr.forEach(([l, v, k]) => { const d = E('div'); d.append(E('div', 'hs-label', l), E('div', 'v ' + (k || ''), v)); w.append(d); }); return w; };
+      const be = t && t.breakeven, gap = be && c != null ? be / c - 1 : null;
+      const top = [['收盤', price(c)], ['今天', pct(r ? r.pct : null), sign(r ? r.pct : 0)]];
+      if (p) top.push(['損益', sint(pl), sign(pl)], ['報酬率', pct(rr), sign(rr)]);
+      a.append(nums('nums', top));
+      if (be) a.append(E('p', 'hs-gap', gap == null ? `打平價 ${price(be)}` : gap > 0 ? `打平價 ${price(be)}，還要漲 ${d3.format('.1%')(gap)}` : `打平價 ${price(be)}，已經超過 ${d3.format('.1%')(-gap)}`));
+      if (t) a.append(E('p', 'hs-verdict', t.verdict));
+      const more = window.hsIntel.fold('h-' + code, '持有明細與投資論點');
+      if (p) more.body.append(nums('nums', [['股數', int(p.shares)], ['買進價', price(p.price)], ['停損', p.stop != null ? '收盤 < ' + price(p.stop) : '—'], ['距停損', c != null && p.stop != null ? pct1((c - p.stop) / c) : '—'], ['停利一', p.tp1 != null ? price(p.tp1) : '—']]));
+      if (t) window.hsIntel.thesisBody(more.body, t);
+      if (p || t) a.append(more.el);
+      box.append(a);
+    };
+    list.forEach(p => { const r = I.get(p.code), t = T.find(x => x.code === p.code); card(p.code, r ? r.name : (p.name || p.code), p, t); });
+    T.filter(t => !list.some(p => p.code === t.code)).forEach(t => card(t.code, t.name, null, t));
+    if (!box.children.length) box.append(E('div', 'hs-empty', '目前沒有持股。'));
+    if (all && tc) {
+      const m = E('div'); m.append(E('div', 'hs-label', '合計損益'), E('div', 'xl ' + sign(tpl), sint(tpl)), E('div', 'hs-sub ' + sign(tpl), pct(tpl / tc))); tot.append(m);
+      [['總成本', tc], ['目前市值（已扣賣出費用）', tv]].forEach(([l, v]) => { const d = E('div'); d.append(E('div', 'hs-label', l), E('div', 'v', int(Math.round(v)))); tot.append(d); });
+    }
   }
   function drawWatch() {
-    drawPos();
     const m = dash.data('market'), ind = dash.data('indicators'), h = dash.data('history');
     if (m.status === 'ok' && !listFilled) {
       $('w-list').replaceChildren(...m.data.filter(r => !hsPref(r.code)).map(r => { const o = document.createElement('option'); o.value = `${r.code} ${r.name}`; return o; }));
       listFilled = true;
     }
-    $('w-note').textContent = '點任一列看細項。5日、20日是和 5、20 個交易日前收盤相比的漲跌幅。' + (storeNote ? ' ' + storeNote : '');
+    $('w-note').textContent = '點股票看細項，點欄位名稱可以排序。5日、20日是和 5、20 個交易日前收盤相比的漲跌幅。' + (storeNote ? ' ' + storeNote : '');
     const tb = $('w-table').querySelector('tbody');
     $('w-table').querySelectorAll('th').forEach(th => { th.removeAttribute('aria-sort'); const b = th.querySelector('button'); if (b && b.dataset.k === wKey) th.setAttribute('aria-sort', wDir > 0 ? 'ascending' : 'descending'); });
     if (ind.status !== 'ok') { if (ind.status === 'error') { tb.replaceChildren(); const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 10; fail(td); tr.appendChild(td); tb.appendChild(tr); } return; }
@@ -562,7 +534,7 @@ dash.calc('market_val', {
     let rows = watch.map(c => I.get(c)).filter(Boolean);
     if (wKey) rows.sort((a, b) => { const x = a[wKey], y = b[wKey]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y, 'zh-Hant') : x - y) * wDir; });
     tb.replaceChildren();
-    if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 10; td.className = 'hs-empty'; td.textContent = '名單是空的，從上面加入股票。'; tr.appendChild(td); tb.appendChild(tr); return; }
+    if (!rows.length) { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 10; td.className = 'hs-empty'; td.textContent = '名單是空的，按「編輯名單」加入股票。'; tr.appendChild(td); tb.appendChild(tr); return; }
     const drawRow = (r) => {
       const tr = document.createElement('tr'); tr.dataset.key = r.code;
       const cell = (t, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = t; tr.appendChild(td); return td; };
@@ -609,6 +581,14 @@ dash.calc('market_val', {
   // ---------- all tab ----------
   const PAGE = 100;
   let st = { q: '', mk: '', ind: '', pref: false, key: 'value', dir: -1, limit: PAGE };
+  function wireSec() {
+    window.hsIntel.wireSec($('sec-more'), openDetail);
+    $('ind-list').addEventListener('click', (ev) => {
+      const r = ev.target.closest('[data-key]'); if (!r) return;
+      st.ind = r.dataset.key; st.q = ''; st.mk = ''; st.limit = PAGE; if (built.all) { $('a-q').value = ''; $('a-mk').value = ''; }
+      show('all');
+    });
+  }
   function wireAll() {
     $('a-q').addEventListener('input', () => { st.q = $('a-q').value.trim(); st.limit = PAGE; drawTable(); });
     $('a-mk').addEventListener('change', () => { st.mk = $('a-mk').value; st.limit = PAGE; drawTable(); });
@@ -621,11 +601,6 @@ dash.calc('market_val', {
       drawTable();
     });
     $('a-table').querySelector('tbody').addEventListener('click', (ev) => { const tr = ev.target.closest('tr[data-key]'); if (tr) openDetail(tr.dataset.key); });
-    $('ind-list').addEventListener('click', (ev) => {
-      const r = ev.target.closest('[data-key]'); if (!r) return;
-      st.ind = st.ind === r.dataset.key ? '' : r.dataset.key; st.limit = PAGE; $('a-ind').value = st.ind; drawAll();
-      $('all-table-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
   }
   function setText(id, s, v, cls) {
     const el = $(id); if (!el) return;
@@ -633,19 +608,23 @@ dash.calc('market_val', {
     if (s === 'ok' && v != null) { el.textContent = v; el.classList.remove('dash-skeleton'); if (cls) el.classList.add(cls); }
     else { el.textContent = '—'; if (s !== 'loading') el.classList.remove('dash-skeleton'); }
   }
-  function drawAll() { drawSummary(); drawIndustry(); drawTable(); }
+  function drawAll() {
+    const d = dash.data('by_industry'), sel = $('a-ind');
+    if (d.status === 'ok') sel.replaceChildren(new Option('全部產業', ''), ...[...d.data].sort((a, b) => a.industry.localeCompare(b.industry, 'zh-Hant')).map(r => new Option(`${r.industry}（${r.n}）`, r.industry)));
+    sel.value = st.ind || ''; drawTable();
+  }
   function drawSummary() {
     const b = dash.data('breadth'); const r = b.status === 'ok' ? b.data[0] : null;
     setText('a-n', b.status, r && int(r.n)); setText('a-up', b.status, r && int(r.up), 'hs-up'); setText('a-dn', b.status, r && int(r.down), 'hs-dn');
     setText('a-flat', b.status, r && int(r.flat)); setText('a-val', b.status, r && int(Math.round(r.value)));
   }
   function drawIndustry() {
-    const d = dash.data('by_industry'), box = $('ind-list'), sel = $('a-ind');
+    const d = dash.data('by_industry'), box = $('ind-list');
     box.replaceChildren();
     if (d.status !== 'ok') { if (d.status === 'error') fail(box); return; }
     const max = d3.max(d.data, r => Math.abs(r.avg)) || 1;
-    d.data.forEach(r => {
-      const row = document.createElement('div'); row.className = 'hs-ind-row' + (st.ind === r.industry ? ' sel' : ''); row.dataset.key = r.industry;
+    d.data.filter(r => r.industry && r.industry !== '—').forEach(r => {
+      const row = document.createElement('button'); row.className = 'hs-ind-row'; row.dataset.key = r.industry;
       const name = document.createElement('span'); name.className = 'hs-ind-name'; name.textContent = r.industry;
       const bar = document.createElement('span'); bar.className = 'hs-ind-bar';
       const fill = document.createElement('i'); const w = Math.abs(r.avg) / max * 50;
@@ -656,8 +635,6 @@ dash.calc('market_val', {
       const c = document.createElement('span'); c.className = 'hs-ind-c hs-hide-narrow'; c.textContent = `${r.up}漲 ${r.down}跌・${r.n}檔`;
       row.append(name, bar, v, c); box.appendChild(row);
     });
-    sel.replaceChildren(new Option('全部產業', ''), ...[...d.data].sort((a, b) => a.industry.localeCompare(b.industry, 'zh-Hant')).map(r => new Option(`${r.industry}（${r.n}）`, r.industry)));
-    sel.value = st.ind || '';
   }
   function drawTable() {
     const d = dash.data('market_val'), tb = $('a-table').querySelector('tbody');
@@ -675,7 +652,7 @@ dash.calc('market_val', {
     shown.forEach(r => {
       const tr = document.createElement('tr'); tr.dataset.key = r.code;
       const cell = (t, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = t; tr.appendChild(td); };
-      cell(r.code, 'hs-muted'); cell((inWatch(r.code) ? '★ ' : '') + r.name, 'hs-name'); cell(r.industry, 'hs-hide-narrow hs-muted');
+      cell(r.code, 'hs-muted'); cell((inWatch(r.code) ? '★ ' : '') + r.name, 'hs-name'); tr.lastChild.dataset.code = r.code; cell(r.industry, 'hs-hide-narrow hs-muted');
       cell(price(r.close), 'n'); cell(pct(r.pct), 'n ' + sign(r.pct));
       cell(int(r.vol), 'n hs-hide-narrow'); cell(f2(r.value), 'n'); cell(r.pe == null ? '—' : f1(r.pe), 'n hs-hide-narrow'); cell(r.dy == null ? '—' : f2(r.dy) + '%', 'n hs-hide-narrow'); cell(r.pb == null ? '—' : f2(r.pb), 'n hs-hide-narrow');
       tb.appendChild(tr);
@@ -703,7 +680,7 @@ dash.calc('market_val', {
     rows.forEach((r, i) => {
       const tr = document.createElement('tr'); tr.dataset.key = r.code;
       const cell = (t, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.textContent = t; tr.appendChild(td); };
-      cell(String(i + 1)); cell((inWatch(r.code) ? '★ ' : '') + r.name, 'hs-name');
+      cell(String(i + 1)); cell((inWatch(r.code) ? '★ ' : '') + r.name, 'hs-name'); tr.lastChild.dataset.code = r.code;
       cols(r).forEach(([t, cls]) => cell(t, cls));
       tb.appendChild(tr);
     });
@@ -727,7 +704,7 @@ dash.calc('market_val', {
     const g = dash.data('flow_by_industry'), box = $('fi-list'); box.replaceChildren();
     if (g.status !== 'ok') { if (g.status === 'error') fail(box); return; }
     const max = d3.max(g.data, r => Math.abs(r.total)) || 1;
-    g.data.forEach(r => {
+    g.data.filter(r => r.industry && r.industry !== '—').forEach(r => {
       const row = document.createElement('div'); row.className = 'hs-ind-row'; row.style.cursor = 'default'; row.dataset.key = r.industry;
       const name = document.createElement('span'); name.className = 'hs-ind-name'; name.textContent = r.industry;
       const bar = document.createElement('span'); bar.className = 'hs-ind-bar';
@@ -930,7 +907,8 @@ dash.calc('market_val', {
 
   // ---------- detail ----------
   function wireDetail() {
-    $('d-back').addEventListener('click', () => show(lastTab));
+    $('d-back').addEventListener('click', () => { show(lastTab); const y = lastY; requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y))); });
+    $('d-sub').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-v]'); if (b) { dsub = b.dataset.v; drawDetail(); } });
     $('d-star').addEventListener('click', () => { if (cur) toggleWatch(cur); });
     [['p-range', 'range'], ['p-iv', 'iv']].forEach(([id, k]) => $(id).addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-v]'); if (!b || b.disabled) return;
@@ -956,8 +934,10 @@ dash.calc('market_val', {
 
   function drawDetail() {
     const code = cur || dash.params().stock;
-    if (!code) { show('watch'); return; }
+    if (!code) { show('home'); return; }
     cur = code;
+    $('d-sub').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === dsub)));
+    [['d-price', 'px'], ['d-tech', 'px'], ['d-inst', 'chip'], ['d-margin', 'chip'], ['d-rev', 'rev']].forEach(([id, v]) => { $(id).hidden = v !== dsub; });
     const m = dash.data('market'), ind = dash.data('indicators');
     const row = m.status === 'ok' ? m.data.find(r => r.code === code) : null;
     $('d-title').textContent = row ? `${row.code} ${row.name}` : code;
@@ -965,7 +945,9 @@ dash.calc('market_val', {
     $('d-mk').textContent = row ? row.market : ''; $('d-ind').textContent = row ? row.industry : '';
     $('d-mk').hidden = !row; $('d-ind').hidden = !row;
     const on = inWatch(code);
-    $('d-star').textContent = on ? '★ 已在觀察名單（點一下移除）' : '☆ 加入觀察名單';
+    $('d-star').textContent = on ? '★ 已自選' : '☆ 加入自選';
+    $('d-star').title = on ? '點一下移除' : '';
+    $('d-star').setAttribute('aria-pressed', String(on));
     $('d-star').classList.toggle('on', on);
     ['k-close', 'k-pct', 'k-d20', 'k-d60', 'k-rsi', 'k-f5', 'k-t5', 'k-vol', 'k-vr', 'k-pe', 'd-sum'].forEach(id => $(id).dataset.where = 'code=' + code);
     const r = ind.status === 'ok' ? ind.data.find(x => x.code === code) : null;
@@ -1157,7 +1139,7 @@ dash.calc('market_val', {
   // ---------- start ----------
   const h = location.hash.slice(1);
   if (h === 'detail' && dash.params().stock) { cur = dash.params().stock; show('detail'); }
-  else show({ 'tab-all': 'all', 'tab-flow': 'flow', 'tab-mkt': 'mkt', 'tab-intel': 'intel' }[h] || 'watch');
+  else show(h.startsWith('tab-') && TITLE[h.slice(4)] ? h.slice(4) : 'home');
 })();
 
 }, { once: true });

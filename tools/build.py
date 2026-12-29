@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""src → docs。原本的儀表板頁面照用，只換掉外殼。"""
+"""src → docs。"""
 import hashlib, os, re
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 rd = lambda p: open(os.path.join(R, p), encoding='utf-8').read()
@@ -8,18 +8,7 @@ P = rd('src/page.html')
 css = re.search(r'<style>(.*?)</style>', P, re.S).group(1)
 js = re.search(r'<script>\n(.*?)</script>', P, re.S).group(1)
 body = P[P.index('</style>') + 8:P.index('<script')]
-def rep(s, a, b):
-    assert s.count(a) >= 1, a
-    return s.replace(a, b)
-body = re.sub(r'每個交易日晚間自動更新，需要你的電腦開著 Claude 桌面版。', '每個交易日晚間自動更新。', body)
-for l, s in (('我的觀察名單', '觀察'), ('市場情報', '情報'), ('大盤', '大盤'), ('全部台股', '全部'), ('資金動向', '資金')):
-    body = rep(body, f'>{l}</button>', f'><span class="l">{l}</span><span class="s">{s}</span></button>')
-js = rep(js, '（當天休市，或電腦沒開所以沒更新）', '（當天休市，或還沒更新）')
-js = rep(js, 'if (tpe.getHours() < 20)', 'if (tpe.getHours() < 23)')
-js = rep(js, "'Failed to load'", "'載入失敗'")
-js = rep(js, "cell(r.code, 'hs-muted'); cell(r.name, 'hs-name');\n      cell(price(r.close), 'n'); cell(pct(r.pct), 'n ' + sign(r.pct));\n      cell(pct1(r.d5)", "cell(r.code, 'hs-muted'); cell(r.name, 'hs-name').dataset.code = r.code;\n      cell(price(r.close), 'n'); cell(pct(r.pct), 'n ' + sign(r.pct));\n      cell(pct1(r.d5)")
-js = rep(js, "if (p.maxLoss != null) st.title", "const L = ['', '', '股數', '買進價', '收盤', '漲跌幅', '損益', '報酬率', '停損', '距停損', '停利一', '']; [...tr.children].forEach((td, i) => { td.dataset.l = L[i]; });\n      if (p.maxLoss != null) st.title")
-intel = rep(rd('src/intel.js'), "'Failed to load'", "'載入失敗'")
+intel = rd('src/intel.js')
 app = rd('src/runtime.js') + "\ndocument.addEventListener('hs-start', () => {\n" + intel + '\n' + js + '\n}, { once: true });\n' + rd('src/boot.js')
 wr('docs/app.js', app)
 wr('docs/app.css', css + rd('src/shell.css'))
@@ -29,7 +18,7 @@ wr('docs/index.html', f'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>台股儀表板</title><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f8"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e141c">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121314">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="台股">
 <link rel="stylesheet" href="app.css?v={ver}"></head><body>
@@ -51,6 +40,6 @@ self.addEventListener('fetch', e => {
     .catch(async () => (await caches.match(e.request)) || (await caches.match(e.request, { ignoreSearch: true })) || Response.error()));
 });
 ''' % (ver, ver, ver))
-wr('docs/manifest.webmanifest', '{"name":"台股儀表板","short_name":"台股","lang":"zh-Hant","start_url":"./","scope":"./","display":"standalone","background_color":"#0e141c","theme_color":"#0e141c","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}')
+wr('docs/manifest.webmanifest', '{"name":"台股儀表板","short_name":"台股","lang":"zh-Hant","start_url":"./","scope":"./","display":"standalone","background_color":"#ffffff","theme_color":"#ffffff","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}')
 wr('docs/robots.txt', 'User-agent: *\nDisallow: /\n'); wr('docs/.nojekyll', '')
 print('built', ver)
